@@ -56,6 +56,33 @@ CREATE TABLE IF NOT EXISTS bulletins(
     published_by     INTEGER
 );
 
+-- Enterprise roster ("名册") for a quarter.  A roster is always a complete
+-- batch for one detail version.  It stays ``submitted`` until the quarter is
+-- published (then it is ``sealed``), or it is replaced by a newer submission
+-- (then it becomes ``superseded``).  Sealed rosters are immutable and are the
+-- only rosters financial-review queries may use.
+CREATE TABLE IF NOT EXISTS rosters(
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    quarter         TEXT    NOT NULL REFERENCES quarters(quarter),
+    detail_version  INTEGER NOT NULL,
+    entries_json    TEXT    NOT NULL,
+    entry_count     INTEGER NOT NULL,
+    status          TEXT    NOT NULL
+                    CHECK(status IN ('submitted', 'superseded', 'sealed')),
+    created_at      TEXT    NOT NULL,
+    created_by      INTEGER,
+    sealed_at       TEXT,
+    sealed_by       INTEGER
+);
+
+-- At most one live submission and at most one sealed roster per quarter.
+CREATE UNIQUE INDEX IF NOT EXISTS rosters_one_submitted
+    ON rosters(quarter) WHERE status = 'submitted';
+CREATE UNIQUE INDEX IF NOT EXISTS rosters_one_sealed
+    ON rosters(quarter) WHERE status = 'sealed';
+CREATE INDEX IF NOT EXISTS rosters_quarter_status
+    ON rosters(quarter, status);
+
 CREATE TABLE IF NOT EXISTS editor_tokens(
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     label       TEXT    NOT NULL,
@@ -81,6 +108,25 @@ def connect(db_path: str) -> sqlite3.Connection:
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    else:
+        conn.execute("COMMIT")
+
+
+@contextmanager
+def snapshot(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """A consistent read-only view across several SELECTs.
+
+    Financial-review queries consult the sealed roster of the current quarter
+    *and* of every earlier quarter in the year.  Reading them inside one
+    deferred transaction guarantees the classifications all come from the same
+    point in time, even while another editor is sealing a backfill.
+    """
+    conn.execute("BEGIN")
     try:
         yield conn
     except BaseException:

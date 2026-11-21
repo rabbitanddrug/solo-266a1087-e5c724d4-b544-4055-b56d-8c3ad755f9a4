@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any
 
-from fastapi import Body, Depends, FastAPI, Header, Request
+from fastapi import Body, Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -14,6 +14,8 @@ from .models import (
     DetailSubmission,
     MaskSubmission,
     PublishRequest,
+    ReviewRequest,
+    RosterSubmission,
     SuggestionRequest,
     TokenRequest,
     TotalsRegistration,
@@ -137,6 +139,47 @@ def create_app(db_path: str | None = None) -> FastAPI:
                 body: PublishRequest = Body(default_factory=PublishRequest)
                 ) -> dict[str, Any]:
         return service.publish(quarter, body, editor)
+
+    # ------------------------------------------------------------------ roster
+
+    @app.get("/api/v1/editor/quarters/{quarter}/roster")
+    def get_roster(quarter: Quarter, editor: Editor) -> dict[str, Any]:
+        return service.get_roster(quarter)
+
+    @app.put("/api/v1/editor/quarters/{quarter}/roster")
+    @app.post("/api/v1/editor/quarters/{quarter}/roster")
+    def submit_roster(quarter: Quarter, editor: Editor,
+                      body: RosterSubmission = Body(...)) -> dict[str, Any]:
+        return service.submit_roster(quarter, body, editor)
+
+    @app.get("/api/v1/editor/quarters/{quarter}/roster/entries")
+    def get_roster_entries(
+        quarter: Quarter, editor: Editor,
+        roster_id: Annotated[int | None, Query(ge=1)] = None,
+        include_entries: bool = False,
+    ) -> dict[str, Any]:
+        return service.roster_entries(quarter, roster_id,
+                                      include_entries=include_entries)
+
+    @app.get("/api/v1/editor/review/{quarter}")
+    @app.get("/api/v1/editor/quarters/{quarter}/review")
+    def review(
+        quarter: Quarter, editor: Editor,
+        enterprise_no: Annotated[list[str] | None, Query()] = None,
+        district: Annotated[str | None, Query()] = None,
+        industry: Annotated[str | None, Query()] = None,
+        classification: Annotated[str | None, Query()] = None,
+    ) -> dict[str, Any]:
+        return service.review(quarter, enterprise_no, district, industry,
+                              classification)
+
+    @app.post("/api/v1/editor/review/{quarter}")
+    @app.post("/api/v1/editor/quarters/{quarter}/review")
+    def review_post(quarter: Quarter, editor: Editor,
+                    body: ReviewRequest = Body(default_factory=ReviewRequest)
+                    ) -> dict[str, Any]:
+        return service.review(quarter, body.enterprise_nos, body.district,
+                              body.industry, body.classification)
 
     return app
 
